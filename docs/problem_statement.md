@@ -1,0 +1,1 @@
+Mobile operators run many cell sites that constantly produce performance readings and alarms. Engineers often notice a problem only after customers are affected, then search through data, manuals and old tickets to find the cause. This project builds a system that detects problems early, identifies the likely cause and recommends a fix for an engineer to approve.
