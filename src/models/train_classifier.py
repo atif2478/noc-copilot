@@ -1,13 +1,15 @@
-"""Train a model that names the fault (or 'normal') for each KPI reading."""
+"""Train fault classifiers, track them in MLflow and save the best one."""
 import os
 from pathlib import Path
 
 import joblib
+import mlflow
+import mlflow.sklearn
 import pandas as pd
 import psycopg
 from dotenv import load_dotenv
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import classification_report, confusion_matrix
+from sklearn.metrics import classification_report, confusion_matrix, f1_score
 
 FEATURES = ["load_pct", "active_users", "throughput_mbps",
             "latency_ms", "call_drop_rate_pct", "sinr_db"]
@@ -30,38 +32,74 @@ def load_data():
     return pd.DataFrame(rows, columns=columns)
 
 
+def add_history(data):
+    """Add what each tower looked like over the previous hour."""
+    data = data.sort_values(["tower_id", "time"]).copy()
+    new_columns = []
+    for column in FEATURES:
+        per_tower = data.groupby("tower_id")[column]
+        data[f"{column}_avg_1h"] = per_tower.transform(lambda x: x.rolling(4, min_periods=1).mean())
+        data[f"{column}_change_1h"] = data[column] - per_tower.shift(4).fillna(data[column])
+        new_columns += [f"{column}_avg_1h", f"{column}_change_1h"]
+    return data, FEATURES + new_columns
+
+
+def split_by_time(data):
+    """Oldest data trains, the next 6 days compare models, the last 6 days test."""
+    end = data["time"].max()
+    validation_start = end - pd.Timedelta(days=12)
+    test_start = end - pd.Timedelta(days=6)
+    train = data[data["time"] <= validation_start]
+    validation = data[(data["time"] > validation_start) & (data["time"] <= test_start)]
+    test = data[data["time"] > test_start]
+    return train, validation, test
+
+
 def main():
-    data = load_data()
+    data, history_features = add_history(load_data())
+    train, validation, test = split_by_time(data)
+    print(f"Train: {len(train)}, validation: {len(validation)}, test: {len(test)}")
 
-    # Learn from the past, test on the future: the last 8 days are held back.
-    cutoff = data["time"].max() - pd.Timedelta(days=8)
-    train = data[data["time"] <= cutoff]
-    test = data[data["time"] > cutoff]
-    print(f"Train rows: {len(train)}, test rows: {len(test)}")
+    mlflow.set_tracking_uri("sqlite:///mlflow.db")
+    mlflow.set_experiment("fault-classification")
 
-    baseline = (test[TARGET] == "normal").mean()
-    print(f"Accuracy if we always say 'normal': {baseline:.3f}")
+    experiments = {"current_reading_only": FEATURES, "with_1h_history": history_features}
+    results = {}
 
-    model = RandomForestClassifier(
-        n_estimators=100, min_samples_leaf=2, class_weight="balanced", random_state=42
-    )
-    model.fit(train[FEATURES], train[TARGET])
-    predictions = model.predict(test[FEATURES])
+    for name, features in experiments.items():
+        with mlflow.start_run(run_name=name):
+            params = {"n_estimators": 200, "min_samples_leaf": 5,
+                      "class_weight": "balanced", "random_state": 42}
+            model = RandomForestClassifier(**params)
+            model.fit(train[features], train[TARGET])
+            score = f1_score(validation[TARGET], model.predict(validation[features]),
+                             average="macro")
 
-    print("\nClassification report")
+            mlflow.log_params(params)
+            mlflow.log_param("feature_count", len(features))
+            mlflow.log_metric("validation_macro_f1", score)
+            results[name] = (score, model, features, mlflow.active_run().info.run_id)
+            print(f"{name:22} validation macro F1: {score:.3f}")
+
+    best = max(results, key=lambda n: results[n][0])
+    score, model, features, run_id = results[best]
+    print(f"\nBest model: {best}")
+
+    # The test data is used only once, for the model we already chose.
+    predictions = model.predict(test[features])
     print(classification_report(test[TARGET], predictions, digits=3))
-
     labels = list(model.classes_)
     matrix = confusion_matrix(test[TARGET], predictions, labels=labels)
     print("Confusion matrix (rows = actual, columns = predicted)")
     print(pd.DataFrame(matrix, index=labels, columns=labels))
 
-    print("\nFeature importance")
-    importance = pd.Series(model.feature_importances_, index=FEATURES)
-    print(importance.sort_values(ascending=False).round(3))
+    with mlflow.start_run(run_id=run_id):
+        mlflow.log_metric("test_macro_f1",
+                          f1_score(test[TARGET], predictions, average="macro"))
+        mlflow.sklearn.log_model(model, name="model", serialization_format="cloudpickle")
 
     Path("models").mkdir(exist_ok=True)
-    joblib.dump(model, "models/fault_classifier.joblib")
+    joblib.dump({"model": model, "features": features}, "models/fault_classifier.joblib")
     print("\nSaved model to models/fault_classifier.joblib")
 
 

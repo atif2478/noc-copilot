@@ -1,46 +1,79 @@
-"""Inject labelled faults into healthy tower data."""
+"""Inject labelled faults and harmless busy events into healthy tower data."""
 import numpy as np
 
 FAULTS = ["congestion", "interference", "hardware_failure"]
 EPISODES_PER_FAULT = 4
+BUSY_EVENTS = 6
+
+
+def pick_window(data, used, rng):
+    """Find a free stretch of 1 to 4 hours and mark it as used."""
+    while True:
+        length = int(rng.integers(4, 17))
+        start = int(rng.integers(1, len(data) - length - 1))
+        if not used[start - 1 : start + length + 1].any():
+            used[start : start + length] = True
+            return data.index[start : start + length]
+
+
+def ramp(length, rng):
+    """Strength of a fault over time: it builds up, up to a random maximum."""
+    severity = rng.uniform(0.35, 1.0)
+    build_up = int(rng.integers(2, 9))
+    return severity * np.minimum(1, np.arange(1, length + 1) / build_up)
+
+
+def move_towards(data, rows, column, target, strength):
+    current = data.loc[rows, column]
+    data.loc[rows, column] = current + strength * (target - current)
 
 
 def inject_faults(data, rng):
     data = data.copy()
+    data = data.astype({"load_pct": float, "active_users": float})
     data["fault_type"] = "normal"
+    used = np.zeros(len(data), dtype=bool)
 
     for fault in FAULTS * EPISODES_PER_FAULT:
-        length = rng.integers(4, 17)  # 4 to 16 readings = 1 to 4 hours
-
-        # Pick a time window that does not overlap or touch another fault.
-        while True:
-            start = rng.integers(1, len(data) - length - 1)
-            around = data["fault_type"].iloc[start - 1 : start + length + 1]
-            if (around == "normal").all():
-                break
-
-        rows = data.index[start : start + length]
+        rows = pick_window(data, used, rng)
+        s = ramp(len(rows), rng)
 
         if fault == "congestion":
-            data.loc[rows, "load_pct"] = rng.uniform(90, 99, length).round(1)
-            data.loc[rows, "active_users"] = rng.poisson(230, length)
-            data.loc[rows, "throughput_mbps"] *= 0.45
-            data.loc[rows, "latency_ms"] *= 1.8
-            data.loc[rows, "call_drop_rate_pct"] *= 1.8
+            move_towards(data, rows, "load_pct", 97, s)
+            move_towards(data, rows, "active_users", 235, s)
+            data.loc[rows, "throughput_mbps"] *= 1 - 0.55 * s
+            data.loc[rows, "latency_ms"] *= 1 + 0.8 * s
+            data.loc[rows, "call_drop_rate_pct"] *= 1 + 0.8 * s
         elif fault == "interference":
-            data.loc[rows, "sinr_db"] -= rng.uniform(8, 12, length)
-            data.loc[rows, "throughput_mbps"] *= 0.5
-            data.loc[rows, "latency_ms"] *= 1.2
-            data.loc[rows, "call_drop_rate_pct"] *= 2.5
+            data.loc[rows, "sinr_db"] -= 10 * s
+            data.loc[rows, "throughput_mbps"] *= 1 - 0.5 * s
+            data.loc[rows, "latency_ms"] *= 1 + 0.2 * s
+            data.loc[rows, "call_drop_rate_pct"] *= 1 + 1.5 * s
         else:  # hardware_failure
-            data.loc[rows, "load_pct"] = (data.loc[rows, "load_pct"] * 0.3).round(1)
-            data.loc[rows, "active_users"] = rng.poisson(15, length)
-            data.loc[rows, "throughput_mbps"] *= 0.2
-            data.loc[rows, "latency_ms"] *= 1.5
-            data.loc[rows, "call_drop_rate_pct"] *= 5
+            data.loc[rows, "load_pct"] *= 1 - 0.7 * s
+            data.loc[rows, "active_users"] *= 1 - 0.85 * s
+            data.loc[rows, "throughput_mbps"] *= 1 - 0.8 * s
+            data.loc[rows, "latency_ms"] *= 1 + 0.5 * s
+            data.loc[rows, "call_drop_rate_pct"] *= 1 + 4 * s
 
         data.loc[rows, "fault_type"] = fault
 
+    # Harmless crowds: busier and a bit slower, but nothing is broken.
+    for _ in range(BUSY_EVENTS):
+        rows = pick_window(data, used, rng)
+        s = ramp(len(rows), rng) * 0.6
+        move_towards(data, rows, "load_pct", 97, s)
+        move_towards(data, rows, "active_users", 235, s)
+        data.loc[rows, "throughput_mbps"] *= 1 - 0.3 * s
+        data.loc[rows, "latency_ms"] *= 1 + 0.3 * s
+
+    # Measurement noise on every reading.
+    for column in ["throughput_mbps", "latency_ms", "call_drop_rate_pct"]:
+        data[column] *= rng.normal(1, 0.08, len(data))
+    data["sinr_db"] += rng.normal(0, 1.0, len(data))
+
+    data["load_pct"] = data["load_pct"].clip(0, 100).round(1)
+    data["active_users"] = data["active_users"].round().astype(int)
     columns = ["throughput_mbps", "latency_ms", "sinr_db"]
     data[columns] = data[columns].round(2)
     data["call_drop_rate_pct"] = data["call_drop_rate_pct"].round(3)
