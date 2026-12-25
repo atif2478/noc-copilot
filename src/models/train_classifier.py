@@ -44,6 +44,22 @@ def add_history(data):
     return data, FEATURES + new_columns
 
 
+def add_usual(data, features):
+    """Compare each reading with what is usual for that tower at that hour."""
+    train, _, _ = split_by_time(data)
+    # Learned from training data only, so nothing leaks in from the future.
+    usual = train.groupby(["tower_id", train["time"].dt.hour])[FEATURES].median()
+    keys = pd.MultiIndex.from_arrays([data["tower_id"], data["time"].dt.hour])
+    expected = usual.reindex(keys)
+
+    data = data.copy()
+    new_columns = []
+    for column in FEATURES:
+        data[f"{column}_vs_usual"] = data[column].to_numpy() - expected[column].to_numpy()
+        new_columns.append(f"{column}_vs_usual")
+    return data, features + new_columns
+
+
 def split_by_time(data):
     """Oldest data trains, the next 6 days compare models, the last 6 days test."""
     end = data["time"].max()
@@ -57,13 +73,18 @@ def split_by_time(data):
 
 def main():
     data, history_features = add_history(load_data())
+    data, usual_features = add_usual(data, history_features)
     train, validation, test = split_by_time(data)
     print(f"Train: {len(train)}, validation: {len(validation)}, test: {len(test)}")
 
     mlflow.set_tracking_uri("sqlite:///mlflow.db")
     mlflow.set_experiment("fault-classification")
 
-    experiments = {"current_reading_only": FEATURES, "with_1h_history": history_features}
+    experiments = {
+        "current_reading_only": FEATURES,
+        "with_1h_history": history_features,
+        "history_and_usual": usual_features,
+    }
     results = {}
 
     for name, features in experiments.items():
@@ -72,14 +93,21 @@ def main():
                       "class_weight": "balanced", "random_state": 42}
             model = RandomForestClassifier(**params)
             model.fit(train[features], train[TARGET])
-            score = f1_score(validation[TARGET], model.predict(validation[features]),
-                             average="macro")
+            report = classification_report(
+                validation[TARGET], model.predict(validation[features]),
+                output_dict=True, zero_division=0)
+            score = report["macro avg"]["f1-score"]
 
             mlflow.log_params(params)
             mlflow.log_param("feature_count", len(features))
             mlflow.log_metric("validation_macro_f1", score)
+            for label in model.classes_:
+                for metric in ["precision", "recall"]:
+                    mlflow.log_metric(f"validation_{label}_{metric}", report[label][metric])
             results[name] = (score, model, features, mlflow.active_run().info.run_id)
-            print(f"{name:22} validation macro F1: {score:.3f}")
+            print(f"{name:22} macro F1: {score:.3f}  "
+                  f"congestion precision: {report['congestion']['precision']:.3f}  "
+                  f"recall: {report['congestion']['recall']:.3f}")
 
     best = max(results, key=lambda n: results[n][0])
     score, model, features, run_id = results[best]
