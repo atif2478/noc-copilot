@@ -28,6 +28,7 @@ part still needs to be tried on a real machine.
 - [x] Exam that compares the LLM with the rules (tested with a stand-in LLM)
 - [x] 3D map: live data, replay, tour, and faults you can cause
 - [x] 44 automated tests
+- [x] The app in Docker on Windows: 4 containers, about 630 MB of memory
 - [x] GitHub Actions: tests on the official TimescaleDB image, and the Docker image build
 
 ## Written, not run yet
@@ -35,7 +36,6 @@ part still needs to be tried on a real machine.
 - [ ] Meaning search with the real embedding model (tested with a stand-in model only)
 - [ ] Grafana dashboard (its six queries were tested with a real Prometheus)
 - [ ] Kubernetes (the file was validated)
-- [ ] The app in Docker on Windows (light version, reuses the trained models)
 
 ## Not included
 
