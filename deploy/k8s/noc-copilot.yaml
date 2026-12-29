@@ -1,0 +1,164 @@
+# For a single-node cluster such as the one in Docker Desktop. See the README.
+apiVersion: v1
+kind: Namespace
+metadata: {name: noc}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: noc-config, namespace: noc}
+data:
+  DB_HOST: db
+  DB_PORT: "5432"
+  API_URL: http://api:8000
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: app-files, namespace: noc}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 3Gi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: db, namespace: noc}
+spec:
+  clusterIP: None
+  selector: {app: db}
+  ports: [{port: 5432}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: db, namespace: noc}
+spec:
+  serviceName: db
+  selector: {matchLabels: {app: db}}
+  template:
+    metadata: {labels: {app: db}}
+    spec:
+      containers:
+        - name: db
+          image: timescale/timescaledb:latest-pg17
+          env:
+            - {name: POSTGRES_USER, valueFrom: {secretKeyRef: {name: noc-secrets, key: DB_USER}}}
+            - {name: POSTGRES_PASSWORD, valueFrom: {secretKeyRef: {name: noc-secrets, key: DB_PASSWORD}}}
+            - {name: POSTGRES_DB, valueFrom: {secretKeyRef: {name: noc-secrets, key: DB_NAME}}}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+          ports: [{containerPort: 5432}]
+          readinessProbe:
+            exec: {command: [sh, -c, 'pg_isready -h 127.0.0.1 -U "$POSTGRES_USER"']}
+            periodSeconds: 5
+          volumeMounts: [{name: data, mountPath: /var/lib/postgresql/data}]
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: 5Gi}}
+---
+# Creates the data and trains the first models. Runs once.
+apiVersion: batch/v1
+kind: Job
+metadata: {name: setup, namespace: noc}
+spec:
+  backoffLimit: 5
+  template:
+    spec:
+      restartPolicy: OnFailure
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, fsGroup: 1000}
+      containers:
+        - name: app
+          image: noc-copilot
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - >-
+              python -m src.simulator.generate && python -m src.db.load_data &&
+              python -m src.pipeline.train_all && python -m src.assistant.search
+          envFrom: [{configMapRef: {name: noc-config}}, {secretRef: {name: noc-secrets}}]
+          volumeMounts:
+            - {name: files, mountPath: /app/data, subPath: data}
+            - {name: files, mountPath: /app/models, subPath: models}
+            - {name: files, mountPath: /app/mlruns, subPath: mlruns}
+            - {name: files, mountPath: /app/cache, subPath: cache}
+      volumes: [{name: files, persistentVolumeClaim: {claimName: app-files}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: api, namespace: noc}
+spec:
+  selector: {app: api}
+  ports: [{port: 8000}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: api, namespace: noc}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: api}}
+  template:
+    metadata: {labels: {app: api}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, fsGroup: 1000}
+      containers:
+        - name: api
+          image: noc-copilot
+          imagePullPolicy: IfNotPresent
+          envFrom: [{configMapRef: {name: noc-config}}, {secretRef: {name: noc-secrets}}]
+          ports: [{containerPort: 8000}]
+          readinessProbe: {httpGet: {path: /health, port: 8000}, periodSeconds: 10, timeoutSeconds: 5}
+          resources: {requests: {cpu: 250m, memory: 512Mi}, limits: {memory: 2Gi}}
+          volumeMounts:
+            - {name: files, mountPath: /app/models, subPath: models, readOnly: true}
+            - {name: files, mountPath: /app/cache, subPath: cache}
+      volumes: [{name: files, persistentVolumeClaim: {claimName: app-files}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: dashboard, namespace: noc}
+spec:
+  selector: {app: dashboard}
+  ports: [{port: 8501}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: dashboard, namespace: noc}
+spec:
+  selector: {matchLabels: {app: dashboard}}
+  template:
+    metadata: {labels: {app: dashboard}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 1000}
+      containers:
+        - name: dashboard
+          image: noc-copilot
+          imagePullPolicy: IfNotPresent
+          command: [streamlit, run, src/dashboard/app.py, --server.address, 0.0.0.0, --server.port, "8501", --server.headless, "true"]
+          env:
+            - {name: API_URL, value: "http://api:8000"}
+            - {name: API_KEY, valueFrom: {secretKeyRef: {name: noc-secrets, key: API_KEY}}}
+          ports: [{containerPort: 8501}]
+          readinessProbe: {httpGet: {path: /_stcore/health, port: 8501}, periodSeconds: 10}
+---
+# Every night: check for drift and retrain if the data has changed.
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: maintenance, namespace: noc}
+spec:
+  schedule: "0 2 * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          securityContext: {runAsNonRoot: true, runAsUser: 1000, fsGroup: 1000}
+          containers:
+            - name: app
+              image: noc-copilot
+              imagePullPolicy: IfNotPresent
+              command: [python, -m, src.pipeline.maintain]
+              envFrom: [{configMapRef: {name: noc-config}}, {secretRef: {name: noc-secrets}}]
+              volumeMounts:
+                - {name: files, mountPath: /app/models, subPath: models}
+                - {name: files, mountPath: /app/mlruns, subPath: mlruns}
+          volumes: [{name: files, persistentVolumeClaim: {claimName: app-files}}]

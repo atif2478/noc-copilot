@@ -1,0 +1,6 @@
+*
+!requirements.txt
+!src
+!docs/runbooks
+!.streamlit
+**/__pycache__

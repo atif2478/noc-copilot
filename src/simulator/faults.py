@@ -2,8 +2,8 @@
 import numpy as np
 
 FAULTS = ["congestion", "interference", "hardware_failure"]
-EPISODES_PER_FAULT = 4
-BUSY_EVENTS = 6
+DAYS_PER_EPISODE = 7.5  # each fault type hits a tower about 4 times a month
+DAYS_PER_BUSY_EVENT = 5
 
 
 def pick_window(data, used, rng):
@@ -33,8 +33,11 @@ def inject_faults(data, rng):
     data = data.astype({"load_pct": float, "active_users": float})
     data["fault_type"] = "normal"
     used = np.zeros(len(data), dtype=bool)
+    days = len(data) / 96
+    episodes_per_fault = max(1, round(days / DAYS_PER_EPISODE))
+    busy_events = max(1, round(days / DAYS_PER_BUSY_EVENT))
 
-    for fault in FAULTS * EPISODES_PER_FAULT:
+    for fault in FAULTS * episodes_per_fault:
         rows = pick_window(data, used, rng)
         s = ramp(len(rows), rng)
 
@@ -59,7 +62,7 @@ def inject_faults(data, rng):
         data.loc[rows, "fault_type"] = fault
 
     # Harmless crowds: busier and a bit slower, but nothing is broken.
-    for _ in range(BUSY_EVENTS):
+    for _ in range(busy_events):
         rows = pick_window(data, used, rng)
         s = ramp(len(rows), rng) * 0.6
         move_towards(data, rows, "load_pct", 97, s)

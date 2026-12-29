@@ -1,0 +1,9 @@
+[theme]
+primaryColor = "#0F766E"
+
+[browser]
+gatherUsageStats = false
+
+[server]
+# Only this computer can open the dashboard. The Docker setup overrides this.
+address = "127.0.0.1"

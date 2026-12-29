@@ -1,3 +1,29 @@
+# docker compose up -d                        only the database, for development
+# docker compose --profile setup run --rm setup  create data and train the models
+# docker compose --profile app up -d          the complete system
+x-app: &app
+  image: noc-copilot
+  build: .
+  profiles: [app]
+  environment: &app-env
+    DB_HOST: db
+    DB_PORT: 5432
+    DB_USER: ${DB_USER}
+    DB_PASSWORD: ${DB_PASSWORD}
+    DB_NAME: ${DB_NAME}
+    API_KEY: ${API_KEY:-}
+    API_URL: http://api:8000
+    LLM_BASE_URL: ${DOCKER_LLM_BASE_URL:-}
+    LLM_MODEL: ${LLM_MODEL:-}
+    LLM_API_KEY: ${LLM_API_KEY:-}
+  volumes:
+    - app-data:/app/data
+    - app-models:/app/models
+    - app-mlruns:/app/mlruns
+    - app-cache:/app/cache
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+
 services:
   db:
     image: timescale/timescaledb:latest-pg17
@@ -10,6 +36,80 @@ services:
       - "127.0.0.1:5433:5432"
     volumes:
       - noc-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  setup:
+    <<: *app
+    profiles: [setup]
+    depends_on:
+      db: {condition: service_healthy}
+    command: >
+      sh -c "python -m src.simulator.generate && python -m src.db.load_data &&
+             python -m src.pipeline.train_all && python -m src.assistant.search"
+
+  api:
+    <<: *app
+    depends_on:
+      db: {condition: service_healthy}
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://127.0.0.1:8000/health', timeout=5).raise_for_status()"]
+      interval: 10s
+      timeout: 6s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+
+  dashboard:
+    <<: *app
+    depends_on:
+      api: {condition: service_healthy}
+    command: streamlit run src/dashboard/app.py --server.address 0.0.0.0 --server.port 8501 --server.headless true
+    ports:
+      - "127.0.0.1:8501:8501"
+    restart: unless-stopped
+
+  stream:
+    <<: *app
+    depends_on:
+      api: {condition: service_healthy}
+    command: python -m src.pipeline.stream --interval 3
+
+  maintenance:
+    <<: *app
+    depends_on:
+      api: {condition: service_healthy}
+    command: python -m src.pipeline.maintain --every-hours 24
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:latest
+    profiles: [app]
+    volumes:
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+
+  grafana:
+    image: grafana/grafana:latest
+    profiles: [app]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3000:3000"
 
 volumes:
   noc-db-data:
+  app-data:
+  app-models:
+  app-mlruns:
+  app-cache:

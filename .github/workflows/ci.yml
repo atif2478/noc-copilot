@@ -1,0 +1,35 @@
+name: CI
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: timescale/timescaledb:latest-pg17
+        env: {POSTGRES_USER: noc, POSTGRES_PASSWORD: ci, POSTGRES_DB: noc}
+        ports: ["5433:5432"]
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U noc" --health-interval 5s
+          --health-timeout 5s --health-retries 20
+    env: {DB_USER: noc, DB_PASSWORD: ci, DB_NAME: noc, MLFLOW_DISABLE_TELEMETRY: "true"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13", cache: pip}
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: pytest -q
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t noc-copilot .
+      - run: docker run --rm noc-copilot python -c "import src.pipeline.train_all, src.pipeline.stream, src.api.main"

@@ -1,0 +1,89 @@
+# One script for everyday work. Run it from the project folder:
+#   .\run.ps1 setup          install, create data, train all models (first time)
+#   .\run.ps1 start          open the API, dashboard and live data in new windows
+#   .\run.ps1 test           run all checks
+#   .\run.ps1 new-password   replace the database password with a new random one
+param([ValidateSet("setup", "start", "test", "new-password")][string]$Task = "start")
+
+$ErrorActionPreference = "Stop"
+Set-Location $PSScriptRoot
+$Python = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
+$EnvFile = Join-Path $PSScriptRoot ".env"
+
+function Run([string]$Program, [string[]]$Arguments) {
+    & $Program @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "Failed: $Program $Arguments" }
+}
+
+function New-Secret {
+    $bytes = New-Object byte[] 24
+    $generator = [Security.Cryptography.RandomNumberGenerator]::Create()
+    $generator.GetBytes($bytes)
+    -join ($bytes | ForEach-Object { $_.ToString("x2") })
+}
+
+function Get-Setting([string]$Name) {
+    $line = Get-Content $EnvFile | Where-Object { $_ -match "^$Name=" } | Select-Object -Last 1
+    if ($line) { return $line.Substring($Name.Length + 1).Trim() }
+    return ""
+}
+
+function Set-Setting([string]$Name, [string]$Value) {
+    $lines = @(Get-Content $EnvFile | Where-Object { $_ -notmatch "^$Name=" }) + "$Name=$Value"
+    # Written without a byte order mark, so that Docker and Python can both read it.
+    [IO.File]::WriteAllLines($EnvFile, [string[]]$lines)
+}
+
+function Start-Database {
+    Run "docker" @("compose", "up", "-d", "--wait", "db")
+}
+
+function Update-EnvFile {
+    if (-not (Test-Path $EnvFile)) { Copy-Item ".env.example" $EnvFile }
+    foreach ($name in "DB_PASSWORD", "API_KEY", "GRAFANA_PASSWORD") {
+        if ((Get-Setting $name) -in "", "change_me") { Set-Setting $name (New-Secret) }
+    }
+}
+
+switch ($Task) {
+    "setup" {
+        Update-EnvFile
+        if (-not (Test-Path $Python)) { Run "py" @("-3.13", "-m", "venv", ".venv") }
+        Run $Python @("-m", "pip", "install", "-r", "requirements-dev.txt")
+        Start-Database
+        Run $Python @("-m", "src.simulator.generate")
+        Run $Python @("-m", "src.db.load_data")
+        Run $Python @("-m", "src.pipeline.train_all")
+        Run $Python @("-m", "src.assistant.search")
+        Write-Host "`nReady. Next: .\run.ps1 start" -ForegroundColor Green
+    }
+    "start" {
+        Start-Database
+        $commands = @(
+            "-m uvicorn src.api.main:app --port 8000",
+            "-m streamlit run src/dashboard/app.py",
+            "-m src.pipeline.stream --interval 3"
+        )
+        foreach ($command in $commands) {
+            Start-Process powershell -WorkingDirectory $PSScriptRoot `
+                -ArgumentList "-NoExit", "-Command", "& '$Python' $command"
+        }
+        Write-Host "Dashboard: http://localhost:8501   API: http://127.0.0.1:8000/docs"
+        Write-Host "Close the three new windows to stop."
+    }
+    "test" {
+        Start-Database
+        Run $Python @("-m", "ruff", "check", ".")
+        Run $Python @("-m", "pytest", "-q")
+    }
+    "new-password" {
+        Start-Database
+        $user = Get-Setting "DB_USER"
+        $database = Get-Setting "DB_NAME"
+        $new = New-Secret
+        Run "docker" @("exec", "noc-db", "psql", "-q", "-U", $user, "-d", $database,
+                       "-c", "ALTER USER $user PASSWORD '$new'")
+        Set-Setting "DB_PASSWORD" $new
+        Write-Host "The database has a new random password, saved in .env." -ForegroundColor Green
+    }
+}
