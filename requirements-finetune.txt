@@ -1,4 +1,7 @@
-torch
-transformers>=4.46
-peft
-accelerate
+# For Google Colab, which already has torch, pandas and scikit-learn.
+transformers==5.27.1
+peft==0.22.0
+accelerate==1.16.0
+psycopg[binary]==3.3.11
+python-dotenv==1.2.5
+mlflow-skinny==3.19.0

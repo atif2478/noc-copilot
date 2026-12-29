@@ -2,8 +2,12 @@
 #   .\run.ps1 setup          install, create data, train all models (first time)
 #   .\run.ps1 start          open the API, dashboard and live data in new windows
 #   .\run.ps1 test           run all checks
+#   .\run.ps1 llm            connect a local LLM (needs Ollama), then test it
 #   .\run.ps1 new-password   replace the database password with a new random one
-param([ValidateSet("setup", "start", "test", "new-password")][string]$Task = "start")
+param(
+    [ValidateSet("setup", "start", "test", "llm", "new-password")][string]$Task = "start",
+    [string]$Model = "qwen3:4b-instruct"
+)
 
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
@@ -75,6 +79,21 @@ switch ($Task) {
         Start-Database
         Run $Python @("-m", "ruff", "check", ".")
         Run $Python @("-m", "pytest", "-q")
+    }
+    "llm" {
+        if (-not (Get-Command ollama -ErrorAction SilentlyContinue)) {
+            throw "Ollama was not found. Install it from https://ollama.com and open a new terminal."
+        }
+        Run "ollama" @("pull", $Model)
+        # A copy with a longer memory, so the rules are not cut off by long tool results.
+        $file = Join-Path $env:TEMP "noc-modelfile"
+        [IO.File]::WriteAllLines($file, [string[]]@("FROM $Model", "PARAMETER num_ctx 8192"))
+        Run "ollama" @("create", "noc-llm", "-f", $file)
+        Set-Setting "LLM_BASE_URL" "http://127.0.0.1:11434/v1"
+        Set-Setting "LLM_MODEL" "noc-llm"
+        Start-Database
+        Run $Python @("-m", "src.assistant.evaluate")
+        Write-Host "`nClose the old project windows, then run .\run.ps1 start" -ForegroundColor Green
     }
     "new-password" {
         Start-Database

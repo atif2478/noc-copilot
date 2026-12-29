@@ -21,14 +21,16 @@ part still needs to be tried on a real machine.
 - [x] Engineer approval and feedback
 - [x] Assistant with rule-based answers and word search
 - [x] Drift check and automatic retraining
-- [x] 30 automated tests
+- [x] `run.ps1` on Windows: setup, start
+- [x] Assistant with a real hosted LLM (Nemotron 3.5 Super VL), measured with an exam
+- [x] Runbook search: the right section is in the top 4 for 18 of 18 test questions
+- [x] Exam that compares the LLM with the rules (tested with a stand-in LLM)
+- [x] 38 automated tests
 
 ## Written, not run yet
 
-- [ ] `run.ps1` on Windows (its syntax and settings functions were checked)
-- [ ] Assistant with a real LLM (tested with a stand-in LLM only)
 - [ ] Meaning search with the real embedding model (tested with a stand-in model only)
-- [ ] LLM fine-tuning on a GPU (the code was tested on a tiny random model)
+- [ ] LLM fine-tuning on a GPU with the Colab notebook (its steps were tested on a tiny random model)
 - [ ] Docker image and the full Docker setup (the compose file was validated)
 - [ ] Prometheus and Grafana dashboard
 - [ ] Kubernetes (the file was validated)

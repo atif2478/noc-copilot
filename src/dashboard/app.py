@@ -22,10 +22,14 @@ KPIS = {"load_pct": "Load (%)", "active_users": "Active users",
         "call_drop_rate_pct": "Call drop rate (%)", "sinr_db": "Signal quality (dB)"}
 
 
-def call(method, path, **options):
+def call(method, path, timeout=60, **options):
     """Ask the API. On a problem, show a message and return None."""
     try:
-        response = httpx.request(method, API_URL + path, headers=HEADERS, timeout=200, **options)
+        response = httpx.request(method, API_URL + path, headers=HEADERS, timeout=timeout,
+                                 **options)
+    except httpx.TimeoutException:
+        st.error("This took too long. Please try again.")
+        return None
     except httpx.HTTPError:
         st.error(f"The API at {API_URL} is not answering. Is it running?")
         return None
@@ -188,11 +192,14 @@ def assistant_page():
     history = [{"role": m["role"], "content": m["content"][:4000]} for m in messages[-6:]]
     with st.chat_message("assistant"):
         with st.spinner("Checking..."):
-            reply = call("POST", "/chat", json={"question": question, "history": history})
+            reply = call("POST", "/chat", timeout=900,
+                         json={"question": question, "history": history})
         if reply is None:
             return
         sources = ", ".join(reply["sources"]) or "none"
         details = f"Runbook sections found: {sources} · Answer by: {reply['mode']}"
+        if reply.get("problem"):
+            details += f" · {reply['problem']}"
         st.markdown(reply["answer"])
         st.caption(details)
     messages += [{"role": "user", "content": question},

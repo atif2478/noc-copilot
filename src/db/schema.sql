@@ -51,9 +51,10 @@ CREATE TABLE IF NOT EXISTS document_chunks (
     source     TEXT NOT NULL,
     section    TEXT NOT NULL,
     content    TEXT NOT NULL,
-    -- A match in the runbook or section title counts more than one in the text.
+    -- A match in the section heading counts most, then the runbook title, then the text.
     words      TSVECTOR GENERATED ALWAYS AS
-        (setweight(to_tsvector('english', source || ' ' || section), 'A') ||
+        (setweight(to_tsvector('english', section), 'A') ||
+         setweight(to_tsvector('english', source), 'B') ||
          setweight(to_tsvector('english', content), 'C')) STORED,
     embedding  VECTOR(384)
 );

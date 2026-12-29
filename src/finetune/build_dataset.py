@@ -1,7 +1,8 @@
 """Turn labelled readings into question and answer pairs for fine-tuning.
 
 The time split is the same as for the other models, so the test questions
-come from days that no model has seen.
+come from days that no model has seen. The readings come from the simulator's
+file, not from the database, so this also runs on Google Colab.
 """
 import json
 from pathlib import Path
@@ -13,12 +14,12 @@ from src.models.features import (
     TARGET,
     add_features,
     learn_tables,
-    load_readings,
     split_by_time,
     time_keys,
 )
 from src.monitoring.live import ACTIONS, LABELS, describe
 
+READINGS = Path("data/raw/history.csv")
 FOLDER = Path("data/finetune")
 PER_CLASS = {"train": 800, "validation": 100, "test": 100}
 INSTRUCTION = ("You are a mobile network expert. Name the fault: normal, congestion, "
@@ -31,7 +32,7 @@ def example(row, usual, spread):
     fault = row[TARGET]
     evidence = describe(row, usual, spread)
     action = "No action is needed." if fault == "normal" else ACTIONS[fault]
-    return {"messages": [
+    return {"tower_id": row["tower_id"], "time": row["time"].isoformat(), "messages": [
         {"role": "system", "content": INSTRUCTION},
         {"role": "user", "content": "\n".join(lines)},
         {"role": "assistant",
@@ -39,7 +40,7 @@ def example(row, usual, spread):
 
 
 def main():
-    data = load_readings()
+    data = pd.read_csv(READINGS, parse_dates=["timestamp"]).rename(columns={"timestamp": "time"})
     tables = learn_tables(split_by_time(data)[0])
     data = add_features(data, tables)
     usual = tables["usual"].reindex(pd.MultiIndex.from_arrays(time_keys(data)))

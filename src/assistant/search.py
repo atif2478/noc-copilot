@@ -8,6 +8,7 @@ from pathlib import Path
 from src.db.connection import connect
 
 RUNBOOKS = Path("docs/runbooks")
+SCHEMA = Path("src/db/schema.sql")
 EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"  # small enough to run on a CPU
 log = logging.getLogger(__name__)
 
@@ -46,7 +47,9 @@ def build_index():
     if model:
         vectors = [as_vector(v) for v in model.embed([" - ".join(c) for c in chunks])]
     with connect() as conn, conn.cursor() as cursor:
-        cursor.execute("TRUNCATE document_chunks RESTART IDENTITY")
+        # Create the table again, so that changes to its search columns take effect.
+        cursor.execute("DROP TABLE IF EXISTS document_chunks")
+        cursor.execute(SCHEMA.read_text(encoding="utf-8"))
         cursor.executemany(
             "INSERT INTO document_chunks (source, section, content, embedding) "
             "VALUES (%s, %s, %s, %s::vector)",
@@ -58,12 +61,21 @@ def search(question, limit=4):
     """Reciprocal rank fusion: a section scores well if either search ranks it high."""
     scores, found = {}, {}
     with connect() as conn:
-        # Any matching word counts, the best matches come first.
+        # Any matching word counts. A rare word such as 'escalate' says more about the
+        # question than one that is in many sections, so it gets a higher weight.
         rankings = [conn.execute(
-            """SELECT id, source, section, content FROM document_chunks,
-                      (SELECT CAST(replace(CAST(plainto_tsquery('english', %s) AS text),
-                                           '&', '|') AS tsquery) AS q) AS wanted
-               WHERE words @@ q ORDER BY ts_rank(words, q, 1) DESC, id LIMIT 10""",
+            """WITH asked AS (
+                   SELECT CAST(quote_literal(word) AS tsquery) AS word
+                   FROM unnest(tsvector_to_array(to_tsvector('english', %s))) AS word
+               ), weighted AS (
+                   SELECT word, ln(1 + (SELECT count(*) FROM document_chunks)::float / count(*))
+                          AS weight
+                   FROM asked JOIN document_chunks ON words @@ word GROUP BY word
+               )
+               SELECT id, source, section, content
+               FROM document_chunks JOIN weighted ON words @@ word
+               GROUP BY id, source, section, content
+               ORDER BY sum(weight * ts_rank(words, word, 1)) DESC, id LIMIT 10""",
             (question,)).fetchall()]
         model = embedder()
         if model:

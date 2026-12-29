@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import time
 
 import httpx
 
@@ -20,6 +21,7 @@ from src.assistant.tools import (
 )
 
 MAX_STEPS = 5
+MAX_LIMIT_WAITS = 5  # free APIs allow only a few requests per minute
 log = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = """You help engineers in a mobile network operations centre.
@@ -33,15 +35,76 @@ Rules:
 Answer in short, plain English."""
 
 
+class LLMError(Exception):
+    """The LLM gave no usable answer. The text says why."""
+
+
+class LimitReached(LLMError):
+    """The free requests are used up, so trying again now is pointless."""
+
+
+class ModelUnavailable(LLMError):
+    """The key, the account or the model is refused. Every request would fail the same way."""
+
+
+def waiting_time(response):
+    """Seconds until the request limit resets. Servers say this in different ways."""
+    if "per-day" in response.text or "per day" in response.text:
+        return 86400.0
+    try:
+        return max(1.0, float(response.headers["retry-after"]))
+    except (KeyError, ValueError):
+        return 15.0
+
+
+def read_reply(response):
+    """The message, or None if the server failed. Some servers report errors with code 200."""
+    if response.status_code >= 500:
+        return None
+    if response.status_code in (401, 402, 403, 404):
+        reasons = {401: "the API key is not accepted", 402: "the account has no credit",
+                   403: "access is refused", 404: "this model is not available right now"}
+        log.warning("LLM error %s: %s", response.status_code, response.text[:500])
+        raise ModelUnavailable(reasons[response.status_code])
+    if response.is_error:
+        raise LLMError(f"error {response.status_code}: {response.text[:200]}")
+    try:
+        return response.json()["choices"][0]["message"]
+    except (ValueError, KeyError, IndexError, TypeError):
+        return None
+
+
 def ask_llm(messages, tools=True):
     body = {"model": os.environ["LLM_MODEL"], "messages": messages, "temperature": 0}
     if tools:
         body["tools"] = SCHEMAS
-    response = httpx.post(
-        f"{os.environ['LLM_BASE_URL'].rstrip('/')}/chat/completions", json=body, timeout=180,
-        headers={"Authorization": f"Bearer {os.getenv('LLM_API_KEY') or 'none'}"})
-    response.raise_for_status()
-    return response.json()["choices"][0]["message"]
+    limits, failures = 0, 0
+    while True:
+        try:
+            response = httpx.post(
+                f"{os.environ['LLM_BASE_URL'].rstrip('/')}/chat/completions", json=body,
+                timeout=180,
+                headers={"Authorization": f"Bearer {os.getenv('LLM_API_KEY') or 'none'}"})
+        except httpx.HTTPError as error:
+            raise LLMError(f"no connection ({type(error).__name__})") from error
+
+        if response.status_code == 429:
+            limits += 1
+            wait = waiting_time(response)
+            if wait > 60 or limits >= MAX_LIMIT_WAITS:
+                raise LimitReached("request limit reached")
+            log.warning("Request limit reached, waiting %.0f seconds", wait)
+            time.sleep(wait)
+            continue
+
+        reply = read_reply(response)
+        if reply is not None:
+            return reply
+        # Failed requests can count towards a daily limit, so try only once more.
+        failures += 1
+        if failures >= 2:
+            raise LLMError("the server failed twice")
+        time.sleep(3)
 
 
 def answer_with_llm(predictor, question, history):
@@ -55,8 +118,11 @@ def answer_with_llm(predictor, question, history):
         if not calls:
             return {"answer": reply.get("content") or "I could not find an answer.",
                     "sources": sources, "tools_used": used, "mode": "llm"}
-        messages.append({"role": "assistant", "content": reply.get("content") or "",
-                         "tool_calls": calls})
+        message = {"role": "assistant", "content": reply.get("content") or "",
+                   "tool_calls": calls}
+        if reply.get("reasoning_details"):  # lets a reasoning model continue its thoughts
+            message["reasoning_details"] = reply["reasoning_details"]
+        messages.append(message)
         for call in calls:
             name = call["function"]["name"]
             try:
@@ -114,8 +180,8 @@ def answer(predictor, question, history=()):
     if os.getenv("LLM_BASE_URL") and os.getenv("LLM_MODEL"):
         try:
             return answer_with_llm(predictor, question, list(history))
-        except (httpx.HTTPError, KeyError, IndexError, ValueError) as error:
+        except LLMError as error:
             log.warning("LLM not available, using the rule-based answer: %s", error)
             result = answer_with_rules(predictor, question)
-            return {**result, "mode": "rules (LLM not reachable)"}
+            return {**result, "mode": "rules (LLM not available)", "problem": str(error)}
     return answer_with_rules(predictor, question)

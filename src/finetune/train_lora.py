@@ -3,6 +3,7 @@
 Needs a GPU, for example a free Google Colab session. See docs/finetuning.md.
 """
 import argparse
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -12,6 +13,13 @@ from peft import LoraConfig, get_peft_model
 from transformers import AutoModelForCausalLM, AutoTokenizer, Trainer, TrainingArguments
 
 FAULTS = ["normal", "congestion", "interference", "hardware_failure"]
+
+
+def fingerprint(path):
+    """Identifies the examples, so that scores from two computers can be compared safely."""
+    examples = [json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines()]
+    names = "".join(sorted(e["tower_id"] + e["time"] for e in examples))
+    return hashlib.md5(names.encode()).hexdigest()
 
 
 def read(path):
@@ -81,8 +89,9 @@ def main():
     tokenizer = AutoTokenizer.from_pretrained(args.base)
     tokenizer.pad_token = tokenizer.pad_token or tokenizer.eos_token
     gpu = torch.cuda.is_available()
-    half = gpu and not torch.cuda.is_bf16_supported()
-    model = AutoModelForCausalLM.from_pretrained(args.base)
+    # Free Colab GPUs (T4) have no real support for bf16, so they use fp16.
+    half = gpu and not torch.cuda.is_bf16_supported(including_emulation=False)
+    model = AutoModelForCausalLM.from_pretrained(args.base, dtype=torch.float32)
     if gpu:
         model = model.to("cuda")
 
@@ -112,11 +121,13 @@ def main():
 
     after = evaluate(trainer.model, tokenizer, test)
     print("After: ", after)
-    merged = trainer.model.merge_and_unload()
+    merged = trainer.model.merge_and_unload().to(torch.float16)  # half the size on disk
     merged.save_pretrained(args.output)
     tokenizer.save_pretrained(args.output)
     Path(args.output, "results.json").write_text(json.dumps(
-        {"base": args.base, "test_examples": len(test), "before": before, "after": after},
+        {"base": args.base, "test_examples": len(test),
+         "test_fingerprint": fingerprint(f"{args.data}/test.jsonl"),
+         "before": before, "after": after},
         indent=2))
     print(f"Saved to {args.output}")
 

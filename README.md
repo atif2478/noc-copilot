@@ -68,13 +68,24 @@ To see the experiments: `.venv\Scripts\mlflow ui --backend-store-uri sqlite:///m
 ## Connect an LLM (optional)
 
 Without an LLM, the assistant answers with simple rules and the runbooks. To use one,
-install [Ollama](https://ollama.com), run `ollama pull qwen2.5:3b`, set these lines in
-`.env` and restart the API:
+install [Ollama](https://ollama.com), open a new terminal and run:
 
+```powershell
+.\run.ps1 llm                       # needs about 8 GB of memory
+.\run.ps1 llm -Model qwen3.5:0.8b   # for a small computer
 ```
-LLM_BASE_URL=http://127.0.0.1:11434/v1
-LLM_MODEL=qwen2.5:3b
-```
+
+This downloads the model, connects it and gives it an exam next to the simple rules.
+The scores go to MLflow and every answer to `models/assistant_exam.json`. To go back to
+the rules, empty `LLM_MODEL` in `.env`. Restart the API after each change.
+
+To use a hosted API instead, set `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY` in `.env`
+and run `.venv\Scripts\python -m src.assistant.evaluate`.
+
+The first exam had 11 questions. The rules and `nvidia/nemotron-3.5-super-vl:free` both
+answered 10 correctly (one mistake in the exam itself was corrected). Both missed the same
+question because the search did not find the right runbook section. The search was then
+improved and harder questions were added, so later scores cannot be compared with this one.
 
 Any other server with an OpenAI-style API and tool calling works too. A hosted service
 receives your questions and the tower data that the assistant looks up.

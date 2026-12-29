@@ -1,0 +1,26 @@
+"""Questions with the runbook section that answers them, used to measure the search."""
+
+SECTIONS = [
+    ("When should I escalate a hardware failure?", "Tickets and escalation > When to escalate"),
+    ("Two towers next to each other are failing, who do I tell?",
+     "Tickets and escalation > When to escalate"),
+    ("Which fault has the highest priority?", "Tickets and escalation > Priority"),
+    ("When can I close a congestion ticket?", "Tickets and escalation > Closing a ticket"),
+    ("Does the system change the network automatically?",
+     "Tickets and escalation > Approving a ticket"),
+    ("Is it safe to climb the tower during a hardware failure?", "Hardware failure > Safety"),
+    ("Can I restart the failed unit again and again?", "Hardware failure > Fix"),
+    ("What do I do while waiting for the hardware repair?",
+     "Hardware failure > While waiting for repair"),
+    ("What are the symptoms of interference?", "Interference > Symptoms"),
+    ("An illegal booster is causing interference", "Interference > External source"),
+    ("Should I change the antenna tilt?", "Interference > Fix"),
+    ("How do I tell congestion from a harmless crowd?",
+     "Congestion > How to tell it from a harmless crowd"),
+    ("When do I ask for a capacity upgrade?", "Congestion > Long-term action"),
+    ("Can I send a mobile unit to a planned event?", "Congestion > Fix"),
+    ("The issue is unknown, how long should I watch the tower?", "Unknown issue > What to do"),
+    ("Where do I record the real cause?", "Unknown issue > Record the cause"),
+    ("What does SINR mean?", "KPI guide > Signal quality"),
+    ("What is a call drop rate?", "KPI guide > Call drop rate"),
+]
