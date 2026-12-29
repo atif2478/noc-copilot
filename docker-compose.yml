@@ -1,7 +1,6 @@
-# docker compose up -d                        only the database, for development
-# .\run.ps1 docker                             the complete system, in one step
-# docker compose --profile setup run --rm setup  create data and train the models
-# docker compose --profile app up -d          the complete system
+# docker compose up -d             only the database, for development
+# .\run.ps1 docker                 the app, with the models you already trained
+# .\run.ps1 docker -Monitoring     the same with Prometheus, Grafana and retraining
 x-app: &app
   image: noc-copilot
   build: .
@@ -18,8 +17,9 @@ x-app: &app
     LLM_MODEL: ${LLM_MODEL:-}
     LLM_API_KEY: ${LLM_API_KEY:-}
   volumes:
-    - app-data:/app/data
-    - app-models:/app/models
+    # The same folders as outside Docker, so nothing has to be trained twice.
+    - ./data:/app/data
+    - ./models:/app/models
     - app-mlruns:/app/mlruns
     - app-cache:/app/cache
   extra_hosts:
@@ -29,6 +29,7 @@ services:
   db:
     image: timescale/timescaledb:latest-pg17
     container_name: noc-db
+    mem_limit: 1g
     environment:
       POSTGRES_USER: ${DB_USER}
       POSTGRES_PASSWORD: ${DB_PASSWORD}
@@ -46,6 +47,7 @@ services:
   setup:
     <<: *app
     profiles: [setup]
+    mem_limit: 2g
     depends_on:
       db: {condition: service_healthy}
     command: >
@@ -54,6 +56,7 @@ services:
 
   api:
     <<: *app
+    mem_limit: 1g
     depends_on:
       db: {condition: service_healthy}
     ports:
@@ -68,6 +71,7 @@ services:
 
   dashboard:
     <<: *app
+    mem_limit: 600m
     depends_on:
       api: {condition: service_healthy}
     command: streamlit run src/dashboard/app.py --server.address 0.0.0.0 --server.port 8501 --server.headless true
@@ -77,12 +81,15 @@ services:
 
   stream:
     <<: *app
+    mem_limit: 300m
     depends_on:
       api: {condition: service_healthy}
     command: python -m src.pipeline.stream --interval 3
 
   maintenance:
     <<: *app
+    profiles: [monitoring]
+    mem_limit: 2g
     depends_on:
       api: {condition: service_healthy}
     command: python -m src.pipeline.maintain --every-hours 24
@@ -90,7 +97,8 @@ services:
 
   prometheus:
     image: prom/prometheus:latest
-    profiles: [app]
+    profiles: [monitoring]
+    mem_limit: 300m
     volumes:
       - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
     ports:
@@ -98,7 +106,8 @@ services:
 
   grafana:
     image: grafana/grafana:latest
-    profiles: [app]
+    profiles: [monitoring]
+    mem_limit: 500m
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-}
       GF_ANALYTICS_REPORTING_ENABLED: "false"
@@ -110,7 +119,5 @@ services:
 
 volumes:
   noc-db-data:
-  app-data:
-  app-models:
   app-mlruns:
   app-cache:

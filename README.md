@@ -114,13 +114,23 @@ receives your questions and the tower data that the assistant looks up.
 ## Run everything in Docker
 
 ```powershell
-.\run.ps1 docker         # builds, trains the models the first time, starts everything
-.\run.ps1 docker-stop    # stops it, the data is kept
+.\run.ps1 docker                # the app, about 600 MB of memory
+.\run.ps1 docker -Monitoring    # adds Prometheus, Grafana and automatic retraining
+.\run.ps1 docker-stop           # stops it, the data is kept
 ```
 
-Close the windows of the local version first. The first start replaces the readings and
-tickets in the database. Grafana is at http://localhost:3000 (user `admin`, password
-`GRAFANA_PASSWORD` in `.env`). For Ollama, set `DOCKER_LLM_BASE_URL` in `.env`.
+Run `.\run.ps1 setup` once before this: Docker uses the same database, data and models. Close
+the windows of the local version first. Grafana is at http://localhost:3000 (user `admin`,
+password `GRAFANA_PASSWORD` in `.env`). For Ollama, set `DOCKER_LLM_BASE_URL` in `.env`.
+
+Docker on Windows can keep far more memory than the containers use. To limit it, create the
+file `.wslconfig` in your user folder with these lines, then run `wsl --shutdown`:
+
+```
+[wsl2]
+memory=3GB
+swap=4GB
+```
 
 ## Run on Kubernetes
 
