@@ -1,5 +1,6 @@
 """API between the models, the database and the dashboard."""
 import os
+import pathlib
 import secrets
 import threading
 from contextlib import asynccontextmanager
@@ -7,15 +8,18 @@ from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Path, Query, Request, Response
+from fastapi.staticfiles import StaticFiles
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 from pydantic import BaseModel, Field
 
+from src.api import map_view
 from src.assistant.agent import answer
 from src.db.connection import connect, read_frame
 from src.models.features import KPIS
 from src.models.predictor import MODEL_PATH, Predictor
 from src.monitoring.drift import check_drift
 from src.monitoring.live import check_latest, describe, latest_status, readings, usual_values
+from src.simulator.layout import city
 
 REQUESTS = Counter("noc_requests_total", "Requests", ["route", "status"])
 LATENCY = Histogram("noc_request_seconds", "Time per request", ["route"])
@@ -223,6 +227,35 @@ def drift():
     return report
 
 
+@app.get("/map/city")
+def map_city():
+    return city()
+
+
+@app.get("/map/timeline")
+def map_timeline(hours: Annotated[int, Query(ge=1, le=72)] = 24, at: datetime | None = None):
+    result = map_view.timeline(store.get(), hours, as_utc(at))
+    if result is None:
+        raise HTTPException(404, "No readings for this time")
+    return result
+
+
+@app.get("/map/what-if")
+def map_what_if(tower_id: Annotated[str, Query(pattern=r"^TWR\d{3}$")],
+                fault: Literal["congestion", "interference", "hardware_failure"],
+                severity: Annotated[float, Query(ge=0.1, le=1)] = 0.9,
+                at: datetime | None = None):
+    result = map_view.what_if(store.get(), tower_id, fault, severity, as_utc(at))
+    if result is None:
+        raise HTTPException(404, "Not enough readings for this tower and time")
+    return result
+
+
 @app.get("/metrics")
 def metrics():
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+# After the routes above, so that /map/city and the others are found first.
+STATIC = pathlib.Path(__file__).with_name("static")
+app.mount("/map", StaticFiles(directory=STATIC / "map", html=True), name="map")

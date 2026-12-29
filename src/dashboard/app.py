@@ -9,6 +9,8 @@ from dotenv import load_dotenv
 
 load_dotenv()
 API_URL = os.getenv("API_URL", "http://127.0.0.1:8000")
+# The address the browser uses. In Docker it differs from the one between containers.
+MAP_URL = os.getenv("PUBLIC_API_URL", "http://127.0.0.1:8000") + "/map/"
 HEADERS = {"X-API-Key": os.getenv("API_KEY", "")}
 BLUE, GREY = "#2563EB", "#9CA3AF"
 NAMES = {"normal": "Normal", "congestion": "Congestion", "interference": "Interference",
@@ -206,6 +208,11 @@ def assistant_page():
                  {"role": "assistant", "content": reply["answer"], "details": details}]
 
 
+def map_page():
+    st.iframe(MAP_URL, height=720)
+    st.link_button("Open the map on the full screen", MAP_URL)
+
+
 def model_page():
     info, drift = call("GET", "/model"), call("GET", "/drift")
     if info is None or drift is None:
@@ -236,11 +243,14 @@ def model_page():
 
 st.set_page_config(page_title="NOC Copilot", page_icon="📡", layout="wide")
 st.sidebar.title("📡 NOC Copilot")
-page = st.sidebar.radio("Page", ["Overview", "Tower", "Tickets", "Assistant", "Model health"])
+PAGES = ["Overview", "3D map", "Tower", "Tickets", "Assistant", "Model health"]
+page = st.sidebar.radio("Page", PAGES)
 name = st.sidebar.text_input("Your name", help="Saved with every ticket decision")
 st.title(page)
 if page == "Overview":
     overview()
+elif page == "3D map":
+    map_page()
 elif page == "Tower":
     tower_page()
 elif page == "Tickets":

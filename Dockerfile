@@ -17,7 +17,7 @@ COPY docs/runbooks docs/runbooks
 COPY .streamlit .streamlit
 
 # Run as an ordinary user, not as root.
-RUN useradd --uid 1000 app \
+RUN useradd --create-home --uid 1000 app \
     && mkdir -p data models mlruns cache && chown -R app /app
 USER app
 

@@ -28,6 +28,27 @@ def move_towards(data, rows, column, target, strength):
     data.loc[rows, column] = current + strength * (target - current)
 
 
+def apply_fault(data, rows, fault, s):
+    """Change the readings the way this fault does. s is the strength over time, 0 to 1."""
+    if fault == "congestion":
+        move_towards(data, rows, "load_pct", 97, s)
+        move_towards(data, rows, "active_users", 235, s)
+        data.loc[rows, "throughput_mbps"] *= 1 - 0.55 * s
+        data.loc[rows, "latency_ms"] *= 1 + 0.8 * s
+        data.loc[rows, "call_drop_rate_pct"] *= 1 + 0.8 * s
+    elif fault == "interference":
+        data.loc[rows, "sinr_db"] -= 10 * s
+        data.loc[rows, "throughput_mbps"] *= 1 - 0.5 * s
+        data.loc[rows, "latency_ms"] *= 1 + 0.2 * s
+        data.loc[rows, "call_drop_rate_pct"] *= 1 + 1.5 * s
+    else:  # hardware_failure
+        data.loc[rows, "load_pct"] *= 1 - 0.7 * s
+        data.loc[rows, "active_users"] *= 1 - 0.85 * s
+        data.loc[rows, "throughput_mbps"] *= 1 - 0.8 * s
+        data.loc[rows, "latency_ms"] *= 1 + 0.5 * s
+        data.loc[rows, "call_drop_rate_pct"] *= 1 + 4 * s
+
+
 def inject_faults(data, rng):
     data = data.copy()
     data = data.astype({"load_pct": float, "active_users": float})
@@ -41,24 +62,7 @@ def inject_faults(data, rng):
         rows = pick_window(data, used, rng)
         s = ramp(len(rows), rng)
 
-        if fault == "congestion":
-            move_towards(data, rows, "load_pct", 97, s)
-            move_towards(data, rows, "active_users", 235, s)
-            data.loc[rows, "throughput_mbps"] *= 1 - 0.55 * s
-            data.loc[rows, "latency_ms"] *= 1 + 0.8 * s
-            data.loc[rows, "call_drop_rate_pct"] *= 1 + 0.8 * s
-        elif fault == "interference":
-            data.loc[rows, "sinr_db"] -= 10 * s
-            data.loc[rows, "throughput_mbps"] *= 1 - 0.5 * s
-            data.loc[rows, "latency_ms"] *= 1 + 0.2 * s
-            data.loc[rows, "call_drop_rate_pct"] *= 1 + 1.5 * s
-        else:  # hardware_failure
-            data.loc[rows, "load_pct"] *= 1 - 0.7 * s
-            data.loc[rows, "active_users"] *= 1 - 0.85 * s
-            data.loc[rows, "throughput_mbps"] *= 1 - 0.8 * s
-            data.loc[rows, "latency_ms"] *= 1 + 0.5 * s
-            data.loc[rows, "call_drop_rate_pct"] *= 1 + 4 * s
-
+        apply_fault(data, rows, fault, s)
         data.loc[rows, "fault_type"] = fault
 
     # Harmless crowds: busier and a bit slower, but nothing is broken.

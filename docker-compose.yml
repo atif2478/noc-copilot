@@ -1,4 +1,5 @@
 # docker compose up -d                        only the database, for development
+# .\run.ps1 docker                             the complete system, in one step
 # docker compose --profile setup run --rm setup  create data and train the models
 # docker compose --profile app up -d          the complete system
 x-app: &app
@@ -13,7 +14,7 @@ x-app: &app
     DB_NAME: ${DB_NAME}
     API_KEY: ${API_KEY:-}
     API_URL: http://api:8000
-    LLM_BASE_URL: ${DOCKER_LLM_BASE_URL:-}
+    LLM_BASE_URL: ${DOCKER_LLM_BASE_URL:-${LLM_BASE_URL:-}}
     LLM_MODEL: ${LLM_MODEL:-}
     LLM_API_KEY: ${LLM_API_KEY:-}
   volumes:

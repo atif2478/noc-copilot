@@ -3,9 +3,11 @@
 #   .\run.ps1 start          open the API, dashboard and live data in new windows
 #   .\run.ps1 test           run all checks
 #   .\run.ps1 llm            connect a local LLM (needs Ollama), then test it
+#   .\run.ps1 docker         run the complete system in Docker, with monitoring
+#   .\run.ps1 docker-stop    stop it again, the data is kept
 #   .\run.ps1 new-password   replace the database password with a new random one
 param(
-    [ValidateSet("setup", "start", "test", "llm", "new-password")][string]$Task = "start",
+    [ValidateSet("setup", "start", "test", "llm", "docker", "docker-stop", "new-password")][string]$Task = "start",
     [string]$Model = "qwen3:4b-instruct"
 )
 
@@ -94,6 +96,27 @@ switch ($Task) {
         Start-Database
         Run $Python @("-m", "src.assistant.evaluate")
         Write-Host "`nClose the old project windows, then run .\run.ps1 start" -ForegroundColor Green
+    }
+    "docker" {
+        Update-EnvFile
+        $busy = Get-NetTCPConnection -State Listen -LocalPort 8000, 8501 -ErrorAction SilentlyContinue |
+            Where-Object { (Get-Process -Id $_.OwningProcess).ProcessName -like "python*" }
+        if ($busy) { throw "Close the three project windows first. They use the same ports." }
+        Run "docker" @("compose", "--profile", "app", "build", "api")
+        Start-Database
+        docker compose --profile app run --rm --no-deps api test -f models/noc_models.joblib
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "First start: creating data and training the models." -ForegroundColor Green
+            Run "docker" @("compose", "--profile", "setup", "run", "--rm", "setup")
+        }
+        Run "docker" @("compose", "--profile", "app", "up", "-d")
+        Write-Host "`nDashboard:  http://localhost:8501"
+        Write-Host "Grafana:    http://localhost:3000  (user admin, GRAFANA_PASSWORD from .env)"
+        Write-Host "Prometheus: http://localhost:9090"
+        Write-Host "Status:     docker compose --profile app ps"
+    }
+    "docker-stop" {
+        Run "docker" @("compose", "--profile", "app", "stop")
     }
     "new-password" {
         Start-Database

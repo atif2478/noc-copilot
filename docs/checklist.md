@@ -23,16 +23,18 @@ part still needs to be tried on a real machine.
 - [x] Drift check and automatic retraining
 - [x] `run.ps1` on Windows: setup, start
 - [x] Assistant with a real hosted LLM (Nemotron 3.5 Super VL), measured with an exam
+- [x] LLM fine-tuning on a Colab GPU: accuracy from 25% to 86%
 - [x] Runbook search: the right section is in the top 4 for 18 of 18 test questions
 - [x] Exam that compares the LLM with the rules (tested with a stand-in LLM)
-- [x] 38 automated tests
+- [x] 3D map: live data, replay, tour, and faults you can cause
+- [x] 44 automated tests
 
 ## Written, not run yet
 
 - [ ] Meaning search with the real embedding model (tested with a stand-in model only)
-- [ ] LLM fine-tuning on a GPU with the Colab notebook (its steps were tested on a tiny random model)
-- [ ] Docker image and the full Docker setup (the compose file was validated)
-- [ ] Prometheus and Grafana dashboard
+- [ ] Full Docker setup with the official images (built and run end to end with stand-in
+      base images: training, API, dashboard, live data, retraining)
+- [ ] Grafana dashboard (its six queries were tested with a real Prometheus)
 - [ ] Kubernetes (the file was validated)
 - [ ] GitHub Actions (runs by itself after the first push)
 

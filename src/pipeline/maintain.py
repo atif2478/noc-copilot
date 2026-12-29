@@ -1,14 +1,26 @@
 """Regular maintenance: check for drift and retrain when the data has changed."""
 import argparse
+import os
 import subprocess
 import sys
 import time
+
+import httpx
 
 from src.models.predictor import Predictor
 from src.monitoring.drift import check_drift
 
 
+def refresh_drift_chart():
+    """The API publishes the drift scores for Grafana, so ask it to calculate them."""
+    try:
+        httpx.get(f"{os.getenv('API_URL', 'http://127.0.0.1:8000')}/drift", timeout=60)
+    except httpx.HTTPError as error:
+        print(f"The drift chart was not updated: {error}", flush=True)
+
+
 def run_once():
+    refresh_drift_chart()
     report = check_drift(Predictor.load())
     print(f"Drift scores: {report['psi']}", flush=True)
     if not report["drifted"]:

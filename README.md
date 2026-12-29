@@ -36,6 +36,15 @@ flowchart LR
 | `src/api`, `src/dashboard` | The API and the web app |
 | `deploy` | Kubernetes, Prometheus and Grafana files |
 
+## 3D map
+
+![3D map of the city](docs/map.png)
+
+Open the **3D map** page of the dashboard, or http://127.0.0.1:8000/map/ for the full screen.
+The city is invented, but every reading, colour and verdict comes from the database and the
+trained models. You can replay the past day, take a tour of the whole system, and cause a
+fault to see how fast the models notice it. A caused fault is never saved.
+
 ## Results on simulated test data (the newest 27 days)
 
 | Fault | Precision | Recall | F1 |
@@ -47,6 +56,18 @@ flowchart LR
 - 98% of 126 faults led to an alert, half of them within 30 minutes.
 - 0.65 false alarms per tower per week.
 - One-hour load forecast: average error of 3.2 load points. The best simple method has 5.5.
+
+A small LLM (Qwen2.5, 0.5B) was fine-tuned with LoRA on 3,200 examples. All models answered
+the same 400 questions, 100 per fault:
+
+| Model | Accuracy | Macro F1 |
+|---|---|---|
+| Qwen2.5-0.5B, original | 25.0% | 10.4% |
+| Qwen2.5-0.5B, fine-tuned | 86.0% | 86.0% |
+| Random Forest (used in the app) | 89.5% | 89.7% |
+
+The Random Forest stays in the app: it is slightly better, much faster and needs no GPU. The
+LLM is used where it adds something, to explain problems and find the right runbook.
 
 The largest gain came from asking whether a tower is slower than its load explains.
 It separates real congestion from a harmless crowd.
@@ -92,15 +113,14 @@ receives your questions and the tower data that the assistant looks up.
 
 ## Run everything in Docker
 
-Do this after `.\run.ps1 setup` has created `.env`, and with the local version stopped.
-
 ```powershell
-docker compose --profile setup run --rm --build setup
-docker compose --profile app up -d
+.\run.ps1 docker         # builds, trains the models the first time, starts everything
+.\run.ps1 docker-stop    # stops it, the data is kept
 ```
 
-Grafana is at http://localhost:3000 (user `admin`, password `GRAFANA_PASSWORD` in `.env`).
-For Ollama, set `DOCKER_LLM_BASE_URL=http://host.docker.internal:11434/v1`.
+Close the windows of the local version first. The first start replaces the readings and
+tickets in the database. Grafana is at http://localhost:3000 (user `admin`, password
+`GRAFANA_PASSWORD` in `.env`). For Ollama, set `DOCKER_LLM_BASE_URL` in `.env`.
 
 ## Run on Kubernetes
 

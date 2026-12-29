@@ -95,3 +95,35 @@ def test_monitor_opens_one_ticket_per_incident(client, bundle, predictor):
 def test_chat(client):
     reply = client.post("/chat", headers=KEY, json={"question": "How do I fix interference?"})
     assert reply.json()["sources"][0].startswith("Interference")
+
+
+def test_map_page_and_its_files_are_served(client):
+    assert "3D map" in client.get("/map/").text
+    for file in ("map.js", "city.js", "style.css", "vendor/three.bundle.js"):
+        assert client.get(f"/map/{file}").status_code == 200
+
+
+def test_map_knows_every_tower(client):
+    from src.simulator.generate import TOWERS
+
+    assert {t["tower_id"] for t in client.get("/map/city").json()} == set(TOWERS)
+
+
+def test_map_timeline_agrees_with_the_tower_status(client):
+    line = client.get("/map/timeline?hours=24").json()
+    assert len(line["times"]) == 96
+    for tower_id, frames in line["towers"].items():
+        assert len(frames["verdict"]) == 96
+        assert frames["verdict"][-1] == client.get(f"/towers/{tower_id}/status").json()["verdict"]
+
+
+@pytest.mark.parametrize("fault", ["congestion", "interference", "hardware_failure"])
+def test_a_caused_fault_is_found_and_not_saved(client, fault):
+    from src.db.connection import read_frame
+
+    count = "SELECT count(*) AS n, sum(load_pct) AS load FROM kpi_readings"
+    before = read_frame(count)
+    result = client.get(f"/map/what-if?tower_id=TWR002&fault={fault}").json()
+    assert result["towers"]["TWR002"]["verdict"][-1] == fault
+    assert read_frame(count).equals(before)
+    assert client.get("/map/what-if?tower_id=TWR002&fault=fire").status_code == 422

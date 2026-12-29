@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NOC Copilot 3D map</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="scene" aria-label="3D city with ten cell towers"></canvas>
+<div id="labels" aria-hidden="true"></div>
+
+<header class="panel" id="clock">
+  <div id="time">--:--</div>
+  <div id="date">Loading</div>
+  <div class="switch" role="group" aria-label="Data shown">
+    <button id="live" aria-pressed="true">Live</button>
+    <button id="replay" aria-pressed="false">Past day</button>
+  </div>
+</header>
+
+<nav class="panel" id="towers" aria-label="Towers"></nav>
+
+<aside class="panel" id="detail" hidden>
+  <button class="close" id="close" aria-label="Close">&times;</button>
+  <h2 id="name"></h2>
+  <p id="status"></p>
+  <div id="kpis"></div>
+  <p id="evidence"></p>
+  <p id="action"></p>
+  <div id="cause">
+    <h3>Cause a fault</h3>
+    <div class="row">
+      <button data-fault="congestion">Congestion</button>
+      <button data-fault="interference">Interference</button>
+      <button data-fault="hardware_failure">Hardware</button>
+    </div>
+    <p class="hint">Your trained models judge it. Nothing is saved in the database.</p>
+  </div>
+  <button id="repair" hidden>Repair the tower</button>
+</aside>
+
+<div id="message" role="status" hidden></div>
+
+<section class="panel" id="tour" hidden>
+  <h2 id="tour-title"></h2>
+  <p id="tour-text"></p>
+  <div class="row"><button id="tour-back">Back</button><span id="tour-step"></span>
+  <button id="tour-next" class="main">Next</button></div>
+</section>
+
+<footer class="panel" id="timeline">
+  <button id="play" aria-label="Play the last 24 hours">&#9654;</button>
+  <div id="strip"><canvas id="heat" aria-label="Problems in the last 24 hours, one row per tower"></canvas><div id="cursor"></div></div>
+  <button id="speed" aria-label="Speed">1x</button>
+  <button id="start-tour" class="main">Tour</button>
+</footer>
+<script type="module" src="map.js"></script>
+</body>
+</html>
